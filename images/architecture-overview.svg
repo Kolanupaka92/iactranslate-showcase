@@ -1,0 +1,133 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 700" font-family="-apple-system, Segoe UI, Helvetica, Arial, sans-serif">
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0,0 L10,5 L0,10 z" fill="#475569"/>
+    </marker>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#0f172a"/>
+      <stop offset="1" stop-color="#1e293b"/>
+    </linearGradient>
+    <filter id="s" x="-5%" y="-5%" width="110%" height="120%">
+      <feDropShadow dx="0" dy="2" stdDeviation="3" flood-color="#000" flood-opacity="0.35"/>
+    </filter>
+  </defs>
+
+  <rect width="1200" height="700" rx="16" fill="url(#bg)"/>
+
+  <text x="40" y="52" font-size="26" font-weight="700" fill="#f8fafc">iactranslate</text>
+  <text x="40" y="78" font-size="15" fill="#94a3b8">Infrastructure inventory → reviewed IaC → servers running in another cloud</text>
+
+  <!-- Platform strip -->
+  <g filter="url(#s)">
+    <rect x="40" y="100" width="1120" height="70" rx="10" fill="#1e1b4b" stroke="#7c3aed"/>
+  </g>
+  <text x="58" y="124" font-size="12" font-weight="700" fill="#c4b5fd" letter-spacing="1">PLATFORM</text>
+  <g font-size="13" fill="#ede9fe">
+    <rect x="58" y="133" width="170" height="28" rx="6" fill="#312e81"/><text x="143" y="152" text-anchor="middle">Console · Next.js</text>
+    <rect x="240" y="133" width="190" height="28" rx="6" fill="#312e81"/><text x="335" y="152" text-anchor="middle">API · FastAPI on Cloud Run</text>
+    <rect x="442" y="133" width="170" height="28" rx="6" fill="#312e81"/><text x="527" y="152" text-anchor="middle">Cloud SQL PostgreSQL</text>
+    <rect x="624" y="133" width="170" height="28" rx="6" fill="#312e81"/><text x="709" y="152" text-anchor="middle">OIDC · SAML · RBAC</text>
+    <rect x="806" y="133" width="160" height="28" rx="6" fill="#312e81"/><text x="886" y="152" text-anchor="middle">Audit · rate limits</text>
+    <rect x="978" y="133" width="164" height="28" rx="6" fill="#312e81"/><text x="1060" y="152" text-anchor="middle">Jobs · notifications</text>
+  </g>
+
+  <!-- Main flow columns -->
+  <!-- 1 Inputs -->
+  <g filter="url(#s)"><rect x="40" y="200" width="200" height="300" rx="12" fill="#451a03" stroke="#f59e0b"/></g>
+  <text x="140" y="226" text-anchor="middle" font-size="12" font-weight="700" fill="#fcd34d" letter-spacing="1">1 · INVENTORY</text>
+  <g font-size="13" fill="#fef3c7" text-anchor="middle">
+    <text x="140" y="262">VMware / RVTools</text>
+    <text x="140" y="292">Hyper-V</text>
+    <text x="140" y="322">CMDB · CSV</text>
+    <text x="140" y="352">Kubernetes</text>
+    <text x="140" y="382">AWS · Azure · GCP fleet</text>
+    <text x="140" y="420" fill="#fcd34d">+ performance history</text>
+    <text x="140" y="440" fill="#fcd34d">+ network flows</text>
+  </g>
+
+  <!-- 2 Core -->
+  <g filter="url(#s)"><rect x="270" y="200" width="250" height="300" rx="12" fill="#052e16" stroke="#22c55e"/></g>
+  <text x="395" y="226" text-anchor="middle" font-size="12" font-weight="700" fill="#86efac" letter-spacing="1">2 · TRANSLATION CORE</text>
+  <g font-size="13" fill="#dcfce7">
+    <rect x="290" y="242" width="210" height="30" rx="6" fill="#14532d"/><text x="395" y="262" text-anchor="middle">Parse → canonical model</text>
+    <rect x="290" y="280" width="210" height="30" rx="6" fill="#14532d"/><text x="395" y="300" text-anchor="middle">De-identify before AI</text>
+    <rect x="290" y="318" width="210" height="30" rx="6" fill="#14532d"/><text x="395" y="338" text-anchor="middle">Classify · right-size · network</text>
+    <rect x="290" y="356" width="210" height="30" rx="6" fill="#14532d"/><text x="395" y="376" text-anchor="middle">Immutable plan</text>
+    <rect x="290" y="394" width="210" height="30" rx="6" fill="#7f1d1d"/><text x="395" y="414" text-anchor="middle" fill="#fee2e2">Policy gate</text>
+    <rect x="290" y="432" width="210" height="30" rx="6" fill="#14532d"/><text x="395" y="452" text-anchor="middle">Render · validate</text>
+  </g>
+  <text x="395" y="488" text-anchor="middle" font-size="11" fill="#86efac">deterministic · AI optional</text>
+
+  <!-- 3 Output -->
+  <g filter="url(#s)"><rect x="550" y="200" width="220" height="300" rx="12" fill="#4a044e" stroke="#d946ef"/></g>
+  <text x="660" y="226" text-anchor="middle" font-size="12" font-weight="700" fill="#f0abfc" letter-spacing="1">3 · GENERATED PROJECT</text>
+  <g font-size="13" fill="#fae8ff" text-anchor="middle">
+    <text x="660" y="262">Terraform / OpenTofu</text>
+    <text x="660" y="287">Pulumi · CloudFormation</text>
+    <text x="660" y="312">Bicep · CDK · Kubernetes</text>
+    <text x="660" y="347">Landing zone</text>
+    <text x="660" y="372">Migration playbook</text>
+    <text x="660" y="407">Waves · backlog</text>
+    <text x="660" y="432">Cost · reports · diagrams</text>
+  </g>
+
+  <!-- 4 Playbook -->
+  <g filter="url(#s)"><rect x="800" y="200" width="160" height="300" rx="12" fill="#172554" stroke="#3b82f6"/></g>
+  <text x="880" y="226" text-anchor="middle" font-size="12" font-weight="700" fill="#93c5fd" letter-spacing="1">4 · PLAYBOOK</text>
+  <g font-size="12.5" fill="#dbeafe" text-anchor="middle">
+    <text x="880" y="258">preflight</text>
+    <text x="880" y="284">landing zone</text>
+    <text x="880" y="310">register</text>
+    <text x="880" y="336">replicate</text>
+    <text x="880" y="362">test</text>
+    <text x="880" y="388">cut over</text>
+    <text x="880" y="414">finalize · adopt</text>
+  </g>
+  <text x="880" y="452" text-anchor="middle" font-size="11" fill="#93c5fd">resumable · idempotent</text>
+  <text x="880" y="470" text-anchor="middle" font-size="11" fill="#93c5fd">dependency-ordered cleanup</text>
+
+  <!-- 5 Clouds -->
+  <g filter="url(#s)"><rect x="990" y="200" width="170" height="300" rx="12" fill="#1f2937" stroke="#94a3b8"/></g>
+  <text x="1075" y="226" text-anchor="middle" font-size="12" font-weight="700" fill="#e2e8f0" letter-spacing="1">5 · TARGET CLOUD</text>
+  <g font-size="12.5" text-anchor="middle">
+    <rect x="1005" y="244" width="140" height="58" rx="8" fill="#431407" stroke="#f97316"/>
+    <text x="1075" y="268" fill="#fed7aa" font-weight="700">AWS</text>
+    <text x="1075" y="288" fill="#fed7aa">Application Migration</text>
+    <rect x="1005" y="314" width="140" height="58" rx="8" fill="#082f49" stroke="#0ea5e9"/>
+    <text x="1075" y="338" fill="#bae6fd" font-weight="700">Azure</text>
+    <text x="1075" y="358" fill="#bae6fd">Azure Migrate</text>
+    <rect x="1005" y="384" width="140" height="58" rx="8" fill="#172554" stroke="#3b82f6"/>
+    <text x="1075" y="408" fill="#bfdbfe" font-weight="700">Google Cloud</text>
+    <text x="1075" y="428" fill="#bfdbfe">Migrate to VMs</text>
+  </g>
+  <text x="1075" y="470" text-anchor="middle" font-size="11" fill="#cbd5e1">+ OCI · DigitalOcean</text>
+  <text x="1075" y="486" text-anchor="middle" font-size="11" fill="#cbd5e1">Nutanix · Proxmox (IaC)</text>
+
+  <!-- arrows -->
+  <g stroke="#64748b" stroke-width="2.5" fill="none" marker-end="url(#a)">
+    <path d="M240 350 H266"/>
+    <path d="M520 350 H546"/>
+    <path d="M770 350 H796"/>
+    <path d="M960 350 H986"/>
+    <path d="M335 170 V196" stroke-dasharray="4 4"/>
+  </g>
+
+  <!-- Delivery strip -->
+  <g filter="url(#s)"><rect x="40" y="530" width="1120" height="70" rx="10" fill="#0c4a6e" stroke="#0ea5e9"/></g>
+  <text x="58" y="554" font-size="12" font-weight="700" fill="#7dd3fc" letter-spacing="1">DELIVERY</text>
+  <g font-size="13" fill="#e0f2fe" text-anchor="middle">
+    <rect x="58" y="563" width="150" height="28" rx="6" fill="#075985"/><text x="133" y="582">Lint · tests 3.9–3.15</text>
+    <rect x="218" y="563" width="190" height="28" rx="6" fill="#075985"/><text x="313" y="582">Generated IaC validated</text>
+    <rect x="418" y="563" width="190" height="28" rx="6" fill="#075985"/><text x="513" y="582">bandit · pip-audit · trivy</text>
+    <rect x="618" y="563" width="150" height="28" rx="6" fill="#075985"/><text x="693" y="582">cosign keyless</text>
+    <rect x="778" y="563" width="200" height="28" rx="6" fill="#075985"/><text x="878" y="582">Workload identity → registry</text>
+    <rect x="988" y="563" width="154" height="28" rx="6" fill="#075985"/><text x="1065" y="582">Deploy · health check</text>
+  </g>
+
+  <!-- proof footer -->
+  <text x="40" y="640" font-size="14" font-weight="700" fill="#f8fafc">Proven on real accounts</text>
+  <g font-size="13" fill="#cbd5e1">
+    <text x="40" y="664">AWS → Google Cloud: 3 servers, every phase unattended in 56 min · Google Cloud → Azure: RHEL 9 + Windows Server 2022 in one run,</text>
+    <text x="40" y="684">cut over in 13 min, load balancer 10/10 · Google Cloud → AWS MGN through replication · every trial cleaned up in both clouds</text>
+  </g>
+</svg>
