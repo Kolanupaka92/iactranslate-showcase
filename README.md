@@ -58,6 +58,7 @@ platform and the delivery pipeline, is in **[architecture.md](architecture.md)**
 | [Runbooks (MOPs)](runbooks/README.md) | Step-by-step procedures with checks and rollback for Azure, Google Cloud, AWS and the API release |
 | [Troubleshooting guide](troubleshooting/README.md) | 17 real scenarios: symptom, diagnosis, root cause, fix and prevention |
 | [Case study](case-studies/azure-linux-windows.md) | Linux and Windows to Azure, with screenshots |
+| [Code samples](code-samples/README.md) | Real Bash, Python, tests and CI from the private codebase, with notes on what each shows |
 
 Decisions are recorded as 120+ architecture decision records.
 

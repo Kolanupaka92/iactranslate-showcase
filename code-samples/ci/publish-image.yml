@@ -1,0 +1,70 @@
+# Excerpt from .github/workflows/ci.yml: the job that publishes the API image after every other job passes.
+# Project identifiers are replaced with <placeholders>.
+jobs:
+  publish-image:
+    # Publish only from main. The repository and its GHCR package are private: production
+    # pulls from Artifact Registry, pushed here with a short-lived Google token from
+    # workload identity federation (no stored key).
+    needs: [lint, test, docker, web, terraform-validate, security, redis-integration]
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+      id-token: write      # keyless signing via the OIDC token
+      attestations: write  # SLSA build provenance
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install cosign
+        uses: sigstore/cosign-installer@v4.1.3
+      - name: Log in to GHCR
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Sign in to Google Cloud (workload identity federation)
+        id: gcp
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: projects/<project-number>/locations/global/workloadIdentityPools/github/providers/iactranslate-repo
+          service_account: ci-image-publisher@<project-id>.iam.gserviceaccount.com
+          token_format: access_token
+      - name: Log in to Artifact Registry
+        uses: docker/login-action@v4
+        with:
+          registry: us-central1-docker.pkg.dev
+          username: oauth2accesstoken
+          password: ${{ steps.gcp.outputs.access_token }}
+      - name: Compute lowercase image name
+        # GHCR rejects uppercase repository names, and github.repository
+        # preserves the owner's casing.
+        run: echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_ENV"
+      - name: Build and push
+        id: push
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          push: true
+          tags: |
+            ${{ env.IMAGE }}:latest
+            ${{ env.IMAGE }}:${{ github.sha }}
+            us-central1-docker.pkg.dev/<project-id>/iactranslate/api:${{ github.sha }}
+
+      - name: Sign the image (keyless)
+        # Anyone can now verify this image really came from this workflow in
+        # this repository, rather than trusting that whatever is at :latest is
+        # what we built. No long-lived signing key exists to leak.
+        run: cosign sign --yes "${IMAGE}@${DIGEST}"
+        env:
+          IMAGE: ${{ env.IMAGE }}
+          DIGEST: ${{ steps.push.outputs.digest }}
+
+      - name: Attest build provenance (SLSA)
+        # GitHub offers attestations for private repositories only on Enterprise Cloud.
+        if: ${{ !github.event.repository.private }}
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true
