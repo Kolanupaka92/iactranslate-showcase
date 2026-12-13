@@ -47,6 +47,29 @@ phase_preflight() {
   note "subscription $(az account show --query name -o tsv), location $REGION"
   must migrate-rg "the Azure Migrate project's resource group (made by the project phase)" >/dev/null
   must credential "the appliance's server credential name" >/dev/null
+  note "Health checks:"
+  local p st t r cpus; cpus="$(mktemp)"
+  for p in Microsoft.Migrate Microsoft.OffAzure Microsoft.RecoveryServices Microsoft.Compute Microsoft.Network Microsoft.Storage; do
+    st="$(az provider show -n "$p" --query registrationState -o tsv 2>/dev/null || true)"
+    if [ "$st" = Registered ]; then ok "$p is registered"; else fail "$p is ${st:-unknown}: az provider register -n $p"; fi
+  done
+  for t in $(sizes); do
+    r="$(az vm list-skus -l "$REGION" --size "$t" --resource-type virtualMachines -o json | py '(lambda s: "missing" if not s
+  else "restricted" if any(r.get("type") == "Location" for r in s[0].get("restrictions") or [])
+  else next((c["value"] for c in s[0].get("capabilities", []) if c["name"] == "vCPUs"), "0"))(
+  [x for x in d if x["name"].lower() == a[0].lower()])' "$t")"
+    case "$r" in
+      missing) fail "$t isn't offered in $REGION"; echo "$t 0" >> "$cpus" ;;
+      restricted) fail "$t is restricted for this subscription in $REGION"; echo "$t 0" >> "$cpus" ;;
+      *) ok "$t is offered in $REGION"; echo "$t $r" >> "$cpus" ;;
+    esac
+  done
+  # shellcheck disable=SC2046
+  check_cpus "$(cpus_needed "$cpus")" $(az vm list-usage -l "$REGION" -o json \
+    | py '" ".join(str(u[k]) for u in d if u["name"]["value"]=="cores" for k in ("limit","currentValue"))')
+  rm -f "$cpus"
+  check_sources 0 0 0
+  health_done
 }
 
 # What the portal's Discover > "Physical or other" > Create resources makes. The appliance makes the

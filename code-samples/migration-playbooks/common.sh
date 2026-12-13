@@ -52,6 +52,94 @@ wait_until() {
   done
 }
 
+# ---- Health checks (preflight): nothing changes until every check passes. Each prints ok, warn or FAIL;
+# preflight lists every failure before it stops, so one run shows all there is to fix.
+FAILS=0
+ok()   { printf '   ok    %s\n' "$*"; }
+warn() { printf '   warn  %s\n' "$*"; }
+fail() { printf '   FAIL  %s\n' "$*"; FAILS=$((FAILS + 1)); }
+health_done() { [ "$FAILS" = 0 ] || die "$FAILS health check(s) failed above. Nothing was changed; fix them and run preflight again."; }
+gb() { awk -v k="$1" 'BEGIN{printf "%.1f", k/1048576}'; }
+sizes() { local m s; for m in "${MACHINES[@]}"; do IFS='|' read -r _ _ _ _ s <<<"$m"; echo "$s"; done | sort -u; }
+# cpus_needed <file of "size vcpus" lines>: the vCPUs the planned servers add up to.
+cpus_needed() { local m s t=0; for m in "${MACHINES[@]}"; do IFS='|' read -r _ _ _ _ s <<<"$m"
+  t=$((t + $(awk -v s="$s" '$1==s{print $2; exit}' "$1"))); done; echo "$t"; }
+check_cpus() {  # check_cpus <needed> <limit> <in use>
+  local need=$1 limit=${2%.*} used=${3%.*} free; free=$((limit - used))
+  if [ "$need" -le "$free" ]; then ok "vCPU quota: $need needed, $free free of $limit"
+  else fail "vCPU quota: $need needed, only $free free of $limit in $REGION: ask for an increase first"; fi
+}
+# Source servers over SSH, each with a line in --hosts: reachable, system healthy, disk and memory to
+# spare, and the target reachable. Windows is reached through its OpenSSH server (built into Windows
+# Server 2019 and later) and checked with PowerShell. What runs on each is saved to
+# handoff/preflight/<name>.services, to compare with the migrated server after cutover.
+LINUX_CHECK='echo "state $(systemctl is-system-running 2>/dev/null || true)"
+echo "rootkb $(df -Pk / | awk '\''NR==2{print $4}'\'')"
+echo "tmpkb $(df -Pk /tmp | awk '\''NR==2{print $4}'\'')"
+f=/tmp/.preflight-$$; printf "#!/bin/sh\n" > "$f"; chmod +x "$f"
+"$f" 2>/dev/null && echo "tmpexec yes" || echo "tmpexec no"; rm -f "$f"
+awk '\''/^MemAvailable:/{print "memkb " $2}'\'' /proc/meminfo
+t=__TARGET__; if [ -n "$t" ]; then timeout 5 bash -c "</dev/tcp/${t%:*}/${t##*:}" 2>/dev/null && echo "net ok" || echo "net no"; fi
+systemctl --failed --type=service --no-legend --plain 2>/dev/null | awk '\''{print "failed " $1}'\''
+systemctl list-units --type=service --state=running --no-legend --plain 2>/dev/null | awk '\''{print "running " $1}'\'''
+# One statement per line: PowerShell reads a script from standard input a line at a time.
+WINDOWS_CHECK='$ErrorActionPreference = "SilentlyContinue"
+$wu = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion"
+if ((Test-Path "$wu\WindowsUpdate\Auto Update\RebootRequired") -or (Test-Path "$wu\Component Based Servicing\RebootPending")) { "state reboot-pending" } else { "state running" }
+"rootkb " + [math]::Floor((Get-PSDrive (Split-Path -Qualifier ${env:ProgramFiles(x86)}).TrimEnd(":")).Free / 1KB)
+"memkb " + (Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory
+$t = "__TARGET__"; if ($t) { $c = New-Object Net.Sockets.TcpClient; if ($c.ConnectAsync($t.Split(":")[0], [int]$t.Split(":")[1]).Wait(5000) -and $c.Connected) { "net ok" } else { "net no" }; $c.Close() }
+Get-CimInstance Win32_Service | Where-Object { $_.StartMode -eq "Auto" -and $_.State -ne "Running" -and -not $_.DelayedAutoStart } | ForEach-Object { "failed " + $_.Name }
+Get-Service | Where-Object Status -eq Running | ForEach-Object { "running " + $_.Name }'
+# check_sources <GB free on / (Linux) or the Program Files (x86) drive (Windows)> <GB free on /tmp>
+#               <MB of free memory> [host:port each source must reach]. 0 skips a size check.
+check_sources() {
+  local hosts; hosts="$(opt hosts)"
+  if [ -z "$hosts" ]; then warn "no --hosts file: source servers were not checked"; return; fi
+  [ -f "$hosts" ] || { fail "--hosts file $hosts does not exist"; return; }
+  mkdir -p handoff/preflight
+  local m n os host user out st kb disk target="${4:-}"
+  for m in "${MACHINES[@]}"; do IFS='|' read -r n _ _ os _ <<<"$m"
+    read -r _ host user < <(grep "^$n " "$hosts") || { warn "$n: no line in $hosts, not checked"; continue; }
+    if [ "$os" = windows ]; then
+      disk="the Program Files (x86) drive"
+      out="$(ssh -o BatchMode=yes -o ConnectTimeout=10 "$user@$host" powershell -NoProfile -NonInteractive -Command - \
+             2>/dev/null <<<"${WINDOWS_CHECK//__TARGET__/$target}" | tr -d '\r')" \
+        || { fail "$n: can't sign in over SSH as $user@$host (Windows needs its OpenSSH server on)"; continue; }
+    else
+      disk="/"
+      out="$(ssh -o BatchMode=yes -o ConnectTimeout=10 "$user@$host" bash -s 2>/dev/null <<<"${LINUX_CHECK//__TARGET__/$target}")" \
+        || { fail "$n: can't sign in over SSH as $user@$host"; continue; }
+    fi
+    st="$(sed -n 's/^state //p' <<<"$out")"
+    case "$st" in
+      running) ok "$n: reachable, system $st" ;;
+      reboot-pending) fail "$n: restart pending after updates: restart it, then run preflight again" ;;
+      *) warn "$n: system is ${st:-unknown}: it may be migrated broken" ;;
+    esac
+    if grep -q '^failed ' <<<"$out"; then
+      fail "$n: services not running that should be: $(sed -n 's/^failed //p' <<<"$out" | tr '\n' ' ')(start or disable them first)"; fi
+    if [ "${1:-0}" -gt 0 ]; then
+      kb="$(sed -n 's/^rootkb //p' <<<"$out")"
+      if [ "${kb:-0}" -ge $(( $1 * 1048576 )) ]; then ok "$n: $(gb "$kb") GB free on $disk"
+      else fail "$n: $(gb "${kb:-0}") GB free on $disk, the agent needs $1 GB"; fi
+    fi
+    if [ "$os" != windows ] && [ "${2:-0}" -gt 0 ]; then
+      kb="$(sed -n 's/^tmpkb //p' <<<"$out")"
+      [ "${kb:-0}" -ge $(( $2 * 1048576 )) ] || fail "$n: less than $2 GB free on /tmp, the agent needs it to install"
+      grep -q '^tmpexec yes' <<<"$out" || fail "$n: /tmp is mounted noexec, the agent can't install from it"
+    fi
+    if [ "${3:-0}" -gt 0 ]; then
+      kb="$(sed -n 's/^memkb //p' <<<"$out")"
+      [ "${kb:-0}" -ge $(( $3 * 1024 )) ] || fail "$n: $(( ${kb:-0} / 1024 )) MB of free memory, the agent needs $3 MB"
+    fi
+    case "$(sed -n 's/^net //p' <<<"$out")" in
+      ok) ok "$n: reaches $target" ;; no) fail "$n: can't reach $target (open outbound TCP ${target##*:})" ;; esac
+    sed -n 's/^running //p' <<<"$out" > "handoff/preflight/$n.services"
+    note "$n: $(wc -l < "handoff/preflight/$n.services" | tr -d ' ') running services saved to handoff/preflight/$n.services"
+  done
+}
+
 # The network without the servers: the mover creates them (ADR 0111, 0118).
 phase_network() {
   need "$TF" "the network"; need "$IACT" "writing the mover's input"
