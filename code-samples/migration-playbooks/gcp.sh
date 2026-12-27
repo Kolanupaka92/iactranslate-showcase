@@ -2,6 +2,7 @@
 # Sign in first: `gcloud auth login`, and for an AWS source `aws login` (or any AWS profile).
 PHASES=(preflight network prepare source replicate test cutover adopt finalize)
 EXTRA_PHASES=(cleanup-trial)
+CHECK_FIRST=(network prepare source replicate)  # test and cutover call launch_check themselves
 SETTINGS='  --source aws|existing      where the servers are (default aws). Azure and VMware sources are added in
                              the console, then: --source existing --source-id <id>
   --aws-region <region>      AWS source: the region the servers run in
@@ -45,7 +46,10 @@ phase_preflight() {
   fi
   local m n; for m in "${MACHINES[@]}"; do IFS='|' read -r n _ _ <<<"$m"; note "server $n"; done
   note "Health checks:"
-  local p t c cpus; p="$(gproject)"; cpus="$(mktemp)"
+  health
+}
+health() {
+  local m n p t c cpus; p="$(gproject)"; cpus="$(mktemp)"
   if gcloud services list --enabled --project "$p" --filter=config.name=compute.googleapis.com --format='value(config.name)' \
        | grep -q compute; then ok "Compute Engine API is on"
   else fail "Compute Engine API is off in $p: gcloud services enable compute.googleapis.com --project $p"; fi
@@ -170,6 +174,7 @@ run_jobs() {  # run_jobs cloneJobs|cutoverJobs <id>: start one per server, wait 
 
 phase_test() {
   [ -z "$(opt skip-test)" ] || { note "skipped (--skip-test)"; return; }
+  launch_check
   run_jobs cloneJobs "test-$(date +%s)"
   local m slug
   for m in "${MACHINES[@]}"; do IFS='|' read -r _ slug _ <<<"$m"
@@ -183,6 +188,7 @@ phase_test() {
 }
 
 phase_cutover() {
+  launch_check
   confirm "Cutover stops each source server, copies it a last time and starts it on Google."
   run_jobs cutoverJobs "cutover-$(date +%s)"
 }

@@ -58,7 +58,23 @@ FAILS=0
 ok()   { printf '   ok    %s\n' "$*"; }
 warn() { printf '   warn  %s\n' "$*"; }
 fail() { printf '   FAIL  %s\n' "$*"; FAILS=$((FAILS + 1)); }
-health_done() { [ "$FAILS" = 0 ] || die "$FAILS health check(s) failed above. Nothing was changed; fix them and run preflight again."; }
+health_done() { [ "$FAILS" = 0 ] || die "$FAILS health check(s) failed above. This step changed nothing; fix them and run it again."; }
+# launch_check: the health checks again, right before servers are launched (test, cutover). The sources'
+# apps, or the sources themselves, may be stopped by then (KI-144), so that only warns, and the services
+# saved by preflight are kept.
+LAUNCH=0
+launch_check() { LAUNCH=1; note "Health checks before launching servers:"; health; }
+# host_of <name> <hosts file>: "<address> <user>" from the line whose first word is exactly <name>.
+# Returns 1 when no line has it, 2 when more than one does.
+host_of() {
+  local name host user _ found="" n=0
+  while read -r name host user _ || [ -n "$name" ]; do
+    if [ "$name" = "$1" ]; then found="$host $user"; n=$((n + 1)); fi
+  done < "$2"
+  [ "$n" -gt 0 ] || return 1
+  [ "$n" = 1 ] || return 2
+  echo "$found"
+}
 gb() { awk -v k="$1" 'BEGIN{printf "%.1f", k/1048576}'; }
 sizes() { local m s; for m in "${MACHINES[@]}"; do IFS='|' read -r _ _ _ _ s <<<"$m"; echo "$s"; done | sort -u; }
 # cpus_needed <file of "size vcpus" lines>: the vCPUs the planned servers add up to.
@@ -98,27 +114,33 @@ check_sources() {
   if [ -z "$hosts" ]; then warn "no --hosts file: source servers were not checked"; return; fi
   [ -f "$hosts" ] || { fail "--hosts file $hosts does not exist"; return; }
   mkdir -p handoff/preflight
-  local m n os host user out st kb disk target="${4:-}"
+  local m n os at host user out st kb disk target="${4:-}" rc twice=0 stopped=fail
+  [ "$LAUNCH" = 0 ] || stopped=warn
+  for m in "${MACHINES[@]}"; do IFS='|' read -r n _ <<<"$m"
+    rc=0; host_of "$n" "$hosts" >/dev/null || rc=$?
+    [ "$rc" != 2 ] || { fail "$n: more than one line in $hosts, keep one"; twice=1; }
+  done
+  [ "$twice" = 0 ] || return 0
   for m in "${MACHINES[@]}"; do IFS='|' read -r n _ _ os _ <<<"$m"
-    read -r _ host user < <(grep "^$n " "$hosts") || { warn "$n: no line in $hosts, not checked"; continue; }
+    at="$(host_of "$n" "$hosts")" && read -r host user <<<"$at" || { warn "$n: no line in $hosts, not checked"; continue; }
     if [ "$os" = windows ]; then
       disk="the Program Files (x86) drive"
       out="$(ssh -o BatchMode=yes -o ConnectTimeout=10 "$user@$host" powershell -NoProfile -NonInteractive -Command - \
              2>/dev/null <<<"${WINDOWS_CHECK//__TARGET__/$target}" | tr -d '\r')" \
-        || { fail "$n: can't sign in over SSH as $user@$host (Windows needs its OpenSSH server on)"; continue; }
+        || { "$stopped" "$n: can't sign in over SSH as $user@$host (Windows needs its OpenSSH server on)"; continue; }
     else
       disk="/"
       out="$(ssh -o BatchMode=yes -o ConnectTimeout=10 "$user@$host" bash -s 2>/dev/null <<<"${LINUX_CHECK//__TARGET__/$target}")" \
-        || { fail "$n: can't sign in over SSH as $user@$host"; continue; }
+        || { "$stopped" "$n: can't sign in over SSH as $user@$host"; continue; }
     fi
     st="$(sed -n 's/^state //p' <<<"$out")"
     case "$st" in
       running) ok "$n: reachable, system $st" ;;
-      reboot-pending) fail "$n: restart pending after updates: restart it, then run preflight again" ;;
+      reboot-pending) fail "$n: restart pending after updates: restart it, then run this again" ;;
       *) warn "$n: system is ${st:-unknown}: it may be migrated broken" ;;
     esac
     if grep -q '^failed ' <<<"$out"; then
-      fail "$n: services not running that should be: $(sed -n 's/^failed //p' <<<"$out" | tr '\n' ' ')(start or disable them first)"; fi
+      "$stopped" "$n: services not running that should be: $(sed -n 's/^failed //p' <<<"$out" | tr '\n' ' ')(start or disable them first)"; fi
     if [ "${1:-0}" -gt 0 ]; then
       kb="$(sed -n 's/^rootkb //p' <<<"$out")"
       if [ "${kb:-0}" -ge $(( $1 * 1048576 )) ]; then ok "$n: $(gb "$kb") GB free on $disk"
@@ -135,6 +157,7 @@ check_sources() {
     fi
     case "$(sed -n 's/^net //p' <<<"$out")" in
       ok) ok "$n: reaches $target" ;; no) fail "$n: can't reach $target (open outbound TCP ${target##*:})" ;; esac
+    [ "$LAUNCH" = 0 ] || continue
     sed -n 's/^running //p' <<<"$out" > "handoff/preflight/$n.services"
     note "$n: $(wc -l < "handoff/preflight/$n.services" | tr -d ' ') running services saved to handoff/preflight/$n.services"
   done
@@ -170,7 +193,7 @@ main() {
     esac
     shift
   done
-  local p v
+  local p v checked=0
   for v in $(compgen -v OPT_ || true); do  # settings are kept for the next run (none is secret)
     p="${v#OPT_}"; p="${p//_/-}"; [ "$(sed -n "s/^opt:$p=//p" "$STATE" 2>/dev/null | tail -1)" = "${!v}" ] || echo "opt:$p=${!v}" >> "$STATE"
   done
@@ -186,8 +209,14 @@ main() {
   [ ${#WANT[@]} -gt 0 ] || WANT=("${PHASES[@]}")
   for p in "${WANT[@]}"; do
     if known "phase:$p" && [ "$REDO" = 0 ]; then log "$p: done before, skipped (--redo to run it again)"; continue; fi
+    # Quota and the sources may have changed since preflight last passed: check once in every run,
+    # before the first phase that builds on them.
+    if [ "$checked" = 0 ] && [[ " ${CHECK_FIRST[*]} " == *" $p "* ]]; then
+      log "preflight, needed before $p"; phase_preflight; remember "phase:preflight"; checked=1
+    fi
     log "$p"
     "phase_${p//-/_}"
+    [ "$p" != preflight ] || checked=1
     remember "phase:$p"
   done
   log "Done: ${WANT[*]}"

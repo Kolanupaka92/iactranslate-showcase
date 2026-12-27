@@ -5,6 +5,7 @@
 # Azure in a browser. The appliance phase prints what to do and waits until Azure sees it.
 PHASES=(preflight network project appliance replicate test cutover finalize)
 EXTRA_PHASES=(cleanup-trial)
+CHECK_FIRST=(network project appliance replicate)  # test and cutover call launch_check themselves
 SETTINGS='  --migrate-rg <group>    resource group for the Azure Migrate project (required; made if missing)
   --migrate-project <n>   the project (default: <project>-migrate; an existing one is reused)
   --vault <name>          its Recovery Services vault (default: <project>-MigrateVault)
@@ -48,6 +49,9 @@ phase_preflight() {
   must migrate-rg "the Azure Migrate project's resource group (made by the project phase)" >/dev/null
   must credential "the appliance's server credential name" >/dev/null
   note "Health checks:"
+  health
+}
+health() {
   local p st t r cpus; cpus="$(mktemp)"
   for p in Microsoft.Migrate Microsoft.OffAzure Microsoft.RecoveryServices Microsoft.Compute Microsoft.Network Microsoft.Storage; do
     st="$(az provider show -n "$p" --query registrationState -o tsv 2>/dev/null || true)"
@@ -147,6 +151,7 @@ phase_test() {
   local vnet; vnet="$(py 'd["vnet_id"]["value"]' < outputs.json)"
   # Run again after stopping at the check below: the test servers are up, so go straight to the check.
   if allowed TestFailoverCleanup; then note "a test migration is already running"; else
+  launch_check
   each testFailover "$(python3 -c 'import json,sys; print(json.dumps({"properties": {"failoverDirection": "PrimaryToRecovery",
     "networkType": "VmNetworkAsInput", "networkId": sys.argv[1],
     "providerSpecificDetails": {"instanceType": "InMageRcm", "networkId": sys.argv[1]}}}))' "$vnet")"
@@ -161,6 +166,7 @@ phase_test() {
 phase_cutover() {
   # Safe to run again: each step is skipped once Azure no longer offers it.
   if allowed UnplannedFailover; then
+    launch_check
     # Azure skips "Shut down the virtual machine" for physical sources and leaves them running (KI-144).
     confirm "Cutover copies each server a last time and starts it in Azure. Stop the source servers' apps first: Azure doesn't shut physical servers down (KI-144)."
     each unplannedFailover '{"properties":{"failoverDirection":"PrimaryToRecovery","sourceSiteOperations":"Required","providerSpecificDetails":{"instanceType":"InMageRcm","performShutdown":"true"}}}'

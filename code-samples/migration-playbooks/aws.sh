@@ -3,6 +3,7 @@
 # Tests and cutovers launch servers, which needs a Paid plan (KI-123).
 PHASES=(preflight network mgn-setup import agents replicate test cutover finalize)
 EXTRA_PHASES=(cleanup-trial)
+CHECK_FIRST=(network mgn-setup import agents)  # test and cutover call launch_check themselves
 SETTINGS='  --profile <name>        AWS profile for the target account (default: your current one)
   --source ssh|manual     how the agent reaches each source server (default ssh)
   --hosts <file>          ssh: one line per server: <inventory name> <address> <ssh user>
@@ -45,10 +46,14 @@ phase_preflight() {
   [ "$plan" != FREE ] || note "This account is on the Free plan: MGN replicates, but tests and cutover need a Paid plan (KI-123)."
   if [ "$(opt source ssh)" = ssh ]; then
     local hosts; hosts="$(must hosts "a file of '<name> <address> <ssh user>' lines, one per server")"
-    local m n; for m in "${MACHINES[@]}"; do IFS='|' read -r n _ _ <<<"$m"
-      grep -q "^$n " "$hosts" || die "$hosts has no line for $n"; done
+    local m n rc; for m in "${MACHINES[@]}"; do IFS='|' read -r n _ _ <<<"$m"
+      rc=0; host_of "$n" "$hosts" >/dev/null || rc=$?
+      [ "$rc" != 1 ] || die "$hosts has no line for $n"; done
   fi
   note "Health checks:"
+  health
+}
+health() {
   local t types offered cpus; types="$(sizes | tr '\n' ' ')"
   offered="$(awsc ec2 describe-instance-type-offerings --filters "Name=instance-type,Values=$(tr ' ' , <<<"${types% }")" \
              --query 'InstanceTypeOfferings[].InstanceType' --output text)"
@@ -66,7 +71,7 @@ phase_preflight() {
   rm -f "$cpus"
   # The agent needs 2 GB on / (Windows: the Program Files (x86) drive), 1 GB on /tmp, 300 MB of free
   # memory and TCP 443 to MGN's endpoint (MGN installation requirements).
-  [ "$(opt source ssh)" = ssh ] && check_sources 2 1 300 "mgn.$REGION.amazonaws.com:443" || check_sources 0 0 0
+  [ "$LAUNCH" = 0 ] && [ "$(opt source ssh)" = ssh ] && check_sources 2 1 300 "mgn.$REGION.amazonaws.com:443" || check_sources 0 0 0
   health_done
 }
 
@@ -164,7 +169,8 @@ phase_agents() {
       note "$n: install the agent by hand with --region $REGION --user-provided-id \"$n\" (MOP-AWS-MGN step 4)."
       continue
     fi
-    local host user; read -r _ host user < <(grep "^$n " "$(opt hosts)")
+    local at host user; at="$(host_of "$n" "$(opt hosts)")" || die "$n needs exactly one line in $(opt hosts)"
+    read -r host user <<<"$at"
     note "$n: installing the agent over ssh as $user@$host (about 20 minutes)"
     { install_creds; } | ssh -o BatchMode=yes "$user@$host" "set -e; read -r K; read -r S; read -r T
       curl -fsSLo /tmp/aws-replication-installer-init '$url'; chmod +x /tmp/aws-replication-installer-init
@@ -186,6 +192,7 @@ phase_test() {
     for i in $(ids); do awsc mgn change-server-life-cycle-state --source-server-id "$i" --life-cycle state=READY_FOR_CUTOVER >/dev/null; done
     note "skipped (--skip-test)"; return
   fi
+  launch_check
   local job; job="$(awsc mgn start-test --source-server-ids $(ids) --query job.jobID --output text)"
   wait_until "the test launch" 90 30 job_done "$job"
   awsc ec2 describe-instances --filters "Name=tag:AWSApplicationMigrationServiceManaged,Values=mgn.amazonaws.com" \
@@ -197,6 +204,7 @@ phase_test() {
 }
 
 phase_cutover() {
+  launch_check
   confirm "Cutover launches each server for real from its latest copy. Stop writes on the sources first."
   local job; job="$(awsc mgn start-cutover --source-server-ids $(ids) --query job.jobID --output text)"
   wait_until "the cutover launch" 90 30 job_done "$job"
